@@ -200,6 +200,14 @@ body.nog #room .card .gs,body.nog #unplaced .card .gs{display:none}
 .vseg button.on{background:#2f5bd3;border-color:#2f5bd3;color:#fff}
 body.sview #room .card,body.sview #pult,body.sview .open .lbl{transform:rotate(180deg)}
 body.sview .seat.empty::after{transform:rotate(calc(var(--cr,0deg) + 180deg))}
+/* Vollbild = Ansichtsmodus */
+#viewBar{display:none;position:fixed;top:6px;right:8px;z-index:1500;gap:8px;align-items:center;background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:8px;padding:3px 4px 3px 10px;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+#viewBar #vClock{font-variant-numeric:tabular-nums;font-size:18px;font-weight:700}
+body.viewmode header,body.viewmode #side{display:none}
+body.viewmode #viewBar{display:flex}
+body.viewmode #stageWrap{padding:2px;overflow:hidden}
+body.viewmode #room{pointer-events:none}
+@media print{#viewBar{display:none!important}}
 </style>
 </head>
 <body>
@@ -223,6 +231,8 @@ body.sview .seat.empty::after{transform:rotate(calc(var(--cr,0deg) + 180deg))}
     </span>
     <span class="sep"></span>
     <span class="vseg" role="group" aria-label="Ansicht des Sitzplans"><button data-sv="0" title="Lehrersicht: Pult unten – so, wie du vom Pult aus in die Klasse schaust">👩‍🏫 Lehrersicht</button><button data-sv="1" title="Schülersicht für den Beamer: alles um 180° gedreht, Pult oben, links und rechts vertauscht – so, wie die Klasse nach vorne schaut">🎓 Schülersicht</button></span>
+    <span class="sep"></span>
+    <button id="btnView" title="Vollbild: nur den Sitzplan groß anzeigen (Ansichtsmodus, Esc beendet)">⛶ Vollbild</button>
     <span class="sep"></span>
     <button id="zoomOut" title="Verkleinern">−</button>
     <button id="zoomFit" title="An Fenster anpassen">Einpassen</button>
@@ -312,6 +322,7 @@ body.sview .seat.empty::after{transform:rotate(calc(var(--cr,0deg) + 180deg))}
         <b>Losen:</b> „Sitzordnung losen“ verteilt alle anwesenden Schüler/innen zufällig auf die Plätze und hält dabei die Regeln so gut wie möglich ein. <b>Nebeneinander</b> heißt: direkt links oder rechts daneben, am selben Tisch oder am angrenzenden Tisch.<br>
         <b>Von Hand:</b> Namenskarte ziehen = Platz tauschen · 📌 = Platz beim nächsten Losen behalten · Karte nach „Ohne Platz“ ziehen = vom Tisch nehmen.<br>
         <b>Aufstellung:</b> Reihen, Hufeisen, Gruppentische oder Prüfung (15 Doppeltische und 2 Einzeltische).<br>
+        <b>⛶ Vollbild:</b> zeigt nur den Sitzplan bildschirmfüllend, z. B. für den Beamer. Oben rechts bleiben Uhr, 🎲 Losen und Lehrer-/Schülersicht. Esc oder „Vollbild beenden“ schließt ihn.<br>
         <b>Raum bearbeiten:</b> Tische, Pult, Türen und Fenster ziehen · ⟲ ⟳ = um 22,5° drehen · 🔓 Lösen = Tische einzeln verschieben, drehen oder löschen, 🔗 Verbinden = wieder gemeinsam · Tische, die sich berühren, gehören zusammen · ✕ = löschen · blaue Leisten an den Wänden = Wand verschieben · blaues Quadrat = Größe ändern. Der Raum gilt für alle Klassen.
       </p>
     </details>
@@ -323,6 +334,7 @@ body.sview .seat.empty::after{transform:rotate(calc(var(--cr,0deg) + 180deg))}
     </div>
   </aside>
 </div>
+<div id="viewBar"><span id="vClock">--:--</span><button id="vDraw" title="Sitzordnung neu losen">🎲 Losen</button><span class="vseg" role="group" aria-label="Ansicht des Sitzplans"><button data-sv="0" title="Lehrersicht: Pult unten – so, wie du vom Pult aus in die Klasse schaust">👩‍🏫 Lehrersicht</button><button data-sv="1" title="Schülersicht für den Beamer: alles um 180° gedreht, Pult oben, links und rechts vertauscht – so, wie die Klasse nach vorne schaut">🎓 Schülersicht</button></span><button id="btnViewEnd" title="Vollbild beenden (Esc)">✕ Vollbild beenden</button></div>
 <div class="confetti" id="confetti" aria-hidden="true"></div>
 
 <script>/*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -809,7 +821,8 @@ function roomPoint(e){
 }
 function applyScale(){
   const wrap = $("stageWrap");
-  if (fitMode) scale = Math.min((wrap.clientWidth-24)/(RW()+16), (wrap.clientHeight-24)/(RH()+16));
+  const pad = document.body.classList.contains("viewmode") ? 6 : 24;
+  if (fitMode) scale = Math.min((wrap.clientWidth-pad)/(RW()+16), (wrap.clientHeight-pad)/(RH()+16));
   scale = Math.max(0.15, Math.min(2, scale));
   const rm = $("room");   /* Schülersicht: um 180° gedreht (transform-origin oben links, daher zurückschieben) */
   rm.style.transform = sview ? `scale(${scale}) translate(${rm.offsetWidth}px,${rm.offsetHeight}px) rotate(180deg)` : `scale(${scale})`;
@@ -1040,6 +1053,28 @@ document.querySelectorAll("[data-sv]").forEach(b => { b.onclick = () => setSview
 $("zoomIn").onclick = () => { fitMode = false; scale *= 1.15; applyScale(); };
 $("zoomOut").onclick = () => { fitMode = false; scale /= 1.15; applyScale(); };
 $("zoomFit").onclick = () => { fitMode = true; applyScale(); };
+/* Vollbild = Ansichtsmodus: nur der Sitzplan, so groß wie möglich, ohne Bearbeiten */
+let preViewFit = true, preViewScale = 1;
+function setView(on){
+  if (on === document.body.classList.contains("viewmode")) return;
+  if (on){
+    if (editing) toggleEdit();
+    preViewFit = fitMode; preViewScale = scale;
+    document.body.classList.add("viewmode"); fitMode = true;
+    const el = document.documentElement;
+    if (el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().catch(() => {});
+  } else {
+    document.body.classList.remove("viewmode"); fitMode = preViewFit; scale = preViewScale;
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  }
+  applyScale();
+}
+$("btnView").onclick = () => setView(true);
+$("btnViewEnd").onclick = () => setView(false);
+$("vDraw").onclick = () => $("btnDraw").click();
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) setView(false); else applyScale(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && document.body.classList.contains("viewmode")) setView(false); });
+(function clock(){ $("vClock").textContent = new Date().toLocaleTimeString("de-DE", {hour:"2-digit", minute:"2-digit"}); setTimeout(clock, 1000); })();
 window.addEventListener("resize", applyScale);
 $("btnPrint").onclick = () => window.print();
 let preScale = null, preFit = null;
