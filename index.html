@@ -192,6 +192,14 @@ body.nog #room .card .gs,body.nog #unplaced .card .gs{display:none}
   #printTitle{display:block;font-size:18px;font-weight:700;margin:0 0 6px}
   #stageWrap{overflow:visible;padding:0}
 }
+/* Schülersicht: Plan um 180° gedreht (wie die Klasse nach vorne schaut, z. B. am Beamer), Schrift bleibt lesbar */
+.vseg{display:inline-flex}
+.vseg button{border-radius:0;font-weight:600}
+.vseg button:first-child{border-radius:6px 0 0 6px}
+.vseg button:last-child{border-radius:0 6px 6px 0;border-left:none}
+.vseg button.on{background:#2f5bd3;border-color:#2f5bd3;color:#fff}
+body.sview #room .card,body.sview #pult,body.sview .open .lbl{transform:rotate(180deg)}
+body.sview .seat.empty::after{transform:rotate(calc(var(--cr,0deg) + 180deg))}
 </style>
 </head>
 <body>
@@ -213,6 +221,8 @@ body.nog #room .card .gs,body.nog #unplaced .card .gs{display:none}
       <button id="btnAddDoor">+ Tür</button>
       <button id="btnAddWindow">+ Fenster</button>
     </span>
+    <span class="sep"></span>
+    <span class="vseg" role="group" aria-label="Ansicht des Sitzplans"><button data-sv="0" title="Lehrersicht: Pult unten – so, wie du vom Pult aus in die Klasse schaust">👩‍🏫 Lehrersicht</button><button data-sv="1" title="Schülersicht für den Beamer: alles um 180° gedreht, Pult oben, links und rechts vertauscht – so, wie die Klasse nach vorne schaut">🎓 Schülersicht</button></span>
     <span class="sep"></span>
     <button id="zoomOut" title="Verkleinern">−</button>
     <button id="zoomFit" title="An Fenster anpassen">Einpassen</button>
@@ -687,6 +697,9 @@ function analyse(){
 
 /* ================= Darstellung ================= */
 let scale = 1, fitMode = true, editing = false;
+const SVKEY = "sitzordnung_sicht";   /* Lehrersicht/Schülersicht merken */
+let sview = false; try{ sview = localStorage.getItem(SVKEY) === "1"; }catch(e){}
+document.body.classList.toggle("sview", sview);
 function ruleIcons(n){
   let w = false, a = false;
   for (const r of C.rules) if (r.names.includes(n)){ if (r.type === "with") w = true; else a = true; }
@@ -798,7 +811,8 @@ function applyScale(){
   const wrap = $("stageWrap");
   if (fitMode) scale = Math.min((wrap.clientWidth-24)/(RW()+16), (wrap.clientHeight-24)/(RH()+16));
   scale = Math.max(0.15, Math.min(2, scale));
-  $("room").style.transform = `scale(${scale})`;
+  const rm = $("room");   /* Schülersicht: um 180° gedreht (transform-origin oben links, daher zurückschieben) */
+  rm.style.transform = sview ? `scale(${scale}) translate(${rm.offsetWidth}px,${rm.offsetHeight}px) rotate(180deg)` : `scale(${scale})`;
   $("stageInner").style.width = (RW()+16)*scale + "px";
   $("stageInner").style.height = (RH()+16)*scale + "px";
 }
@@ -966,6 +980,7 @@ $("layoutMenu").addEventListener("click", e => {
   setStatus(`Aufstellung „${LAYOUTS[k].name}“. Die Schüler/innen bleiben an ihren Tischen. Zum neuen Verteilen „Sitzordnung losen“.`);
 });
 function toggleEdit(){
+  if (!editing && sview) setSview(false);   /* Raum bearbeiten nur in der Lehrersicht */
   editing = !editing;
   $("btnEdit").classList.toggle("on", editing);
   $("btnEdit").textContent = editing ? "✔ Bearbeiten beenden" : "✏️ Raum bearbeiten";
@@ -1012,6 +1027,16 @@ $("room").addEventListener("click", e => {
   }
   markCustom(); saveRoom(); render();
 });
+/* Lehrersicht / Schülersicht (Beamer): Raum um 180° drehen, Namen bleiben lesbar; Bearbeiten nur in der Lehrersicht */
+function setSview(on){
+  if (on && editing) toggleEdit();
+  sview = on;
+  try{ localStorage.setItem(SVKEY, on ? "1" : "0"); }catch(e){}
+  document.body.classList.toggle("sview", on);
+  document.querySelectorAll("[data-sv]").forEach(b => b.classList.toggle("on", (b.dataset.sv === "1") === on));
+  render();
+}
+document.querySelectorAll("[data-sv]").forEach(b => { b.onclick = () => setSview(b.dataset.sv === "1"); b.classList.toggle("on", (b.dataset.sv === "1") === sview); });
 $("zoomIn").onclick = () => { fitMode = false; scale *= 1.15; applyScale(); };
 $("zoomOut").onclick = () => { fitMode = false; scale /= 1.15; applyScale(); };
 $("zoomFit").onclick = () => { fitMode = true; applyScale(); };
