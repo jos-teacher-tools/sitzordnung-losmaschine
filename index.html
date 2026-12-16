@@ -165,6 +165,7 @@ body.dragging #drop{border-color:var(--accent);background:#f0f4ff}
 .rule{display:flex;align-items:center;gap:6px;border-radius:6px;padding:4px 8px;font-size:13px}
 .rule.with{background:#e8f6ea;border-left:4px solid var(--green)}
 .rule.apart{background:#fdecea;border-left:4px solid var(--red)}
+.rule.front{background:#eef3fd;border-left:4px solid var(--accent)}
 .rule span{flex:1}
 .rule button{border:none;background:transparent;padding:0 4px;color:var(--muted)}
 .rule button:hover{color:var(--danger)}
@@ -303,6 +304,7 @@ body.viewmode #room{pointer-events:none}
       <div class="row" style="margin-top:6px">
         <button id="ruleApart" disabled title="Keine zwei der markierten Schüler/innen sitzen direkt nebeneinander">🚫 Nicht nebeneinander</button>
         <button id="ruleWith" disabled title="Die zwei markierten Schüler/innen sitzen nebeneinander">🤝 Nebeneinander</button>
+        <button id="ruleFront" disabled title="Die markierten Schüler/innen bekommen einen Platz in der vordersten Reihe (z. B. wer schlecht sieht)">👓 Muss vorne sitzen</button>
         <button id="ruleClearSel" disabled title="Markierung aufheben">✕</button>
       </div>
       <div id="rules"></div>
@@ -320,6 +322,7 @@ body.viewmode #room{pointer-events:none}
       <summary>❔ Hilfe</summary>
       <p class="small muted" style="margin:0">
         <b>Losen:</b> „Sitzordnung losen“ verteilt alle anwesenden Schüler/innen zufällig auf die Plätze und hält dabei die Regeln so gut wie möglich ein. <b>Nebeneinander</b> heißt: direkt links oder rechts daneben, am selben Tisch oder am angrenzenden Tisch.<br>
+        <b>👓 Muss vorne sitzen:</b> diese Schüler/innen bekommen einen Platz in der vordersten Reihe, also der Reihe, die dem Pult am nächsten ist.<br>
         <b>Von Hand:</b> Namenskarte ziehen = Platz tauschen · 📌 = Platz beim nächsten Losen behalten · Karte nach „Ohne Platz“ ziehen = vom Tisch nehmen.<br>
         <b>Aufstellung:</b> Reihen, Hufeisen, Gruppentische oder Prüfung (15 Doppeltische und 2 Einzeltische).<br>
         <b>⛶ Vollbild:</b> zeigt nur den Sitzplan bildschirmfüllend, z. B. für den Beamer. Oben rechts bleiben Uhr, 🎲 Losen und Lehrer-/Schülersicht. Esc oder „Vollbild beenden“ schließt ihn.<br>
@@ -544,10 +547,21 @@ function present(){ return C.students.filter(s => s.present).map(s => s.name); }
 const genderOf = n => { const s = C.students.find(x => x.name === n); return s ? s.g : ""; };
 function pruneRules(){
   const names = new Set(C.students.map(s => s.name));
-  C.rules = C.rules.map(r => ({type:r.type, names:r.names.filter(n => names.has(n))})).filter(r => r.names.length >= 2);
+  C.rules = C.rules.map(r => ({type:r.type, names:r.names.filter(n => names.has(n))})).filter(r => r.names.length >= (r.type === "front" ? 1 : 2));
   C.pinned = C.pinned.filter(n => names.has(n));
   for (const n in C.seatOf) if (!names.has(n)) delete C.seatOf[n];
   selected = new Set([...selected].filter(n => names.has(n)));
+}
+
+/* Vorderste Reihe: Plätze, die am weitesten in Richtung Pult liegen (Richtung Raummitte → Pult).
+   depth = Abstand nach hinten zur vordersten Platzreihe; bis 200 zählt als „vorne“ (ganze erste Tischreihe bzw. vorderste Gruppentische). */
+const FRONT_TOL = 200;
+function frontDepth(seats){
+  const p = R.pult, px = p.x + p.w/2 - RW()/2, py = p.y + p.h/2 - RH()/2, L = Math.hypot(px, py) || 1, ux = px/L, uy = py/L;
+  const proj = seats.map(s => (s.x - RW()/2)*ux + (s.y - RH()/2)*uy);
+  const use = proj.filter((_,i) => !seats[i].off);
+  const mx = use.length ? Math.max(...use) : 0;
+  return proj.map(v => mx - v);
 }
 
 /* ================= Losen ================= */
@@ -562,9 +576,11 @@ function distribute(){
   const isNb = (i, j) => nbSet.has(i < j ? i+"|"+j : j+"|"+i);
   const idx = new Map(P.map((n,i) => [n,i]));
   const G = P.map(genderOf), mode = C.gmode;
-  const apart = new Set(), withs = [];
+  const apart = new Set(), withs = [], front = new Set();
+  const depth = frontDepth(seats);
   for (const r of C.rules){
     const m = r.names.filter(n => idx.has(n)).map(n => idx.get(n));
+    if (r.type === "front"){ m.forEach(i => front.add(i)); continue; }
     if (m.length < 2) continue;
     if (r.type === "with") withs.push([m[0], m[1]]);
     else for (const a of m) for (const b of m) if (a !== b) apart.add(a+"|"+b);
@@ -594,6 +610,8 @@ function distribute(){
       for (const [a,b] of withs) if (pos[a] >= 0 && pos[b] >= 0 && !isNb(pos[a], pos[b])) c += 1000;
     }
     for (const [s0, s1] of doubles) if ((at[s0] < 0) !== (at[s1] < 0)) c += 1;
+    /* „Muss vorne sitzen“: nicht in der vordersten Reihe = Strafe, je weiter hinten desto mehr */
+    if (front.size) at.forEach((st, s) => { if (st >= 0 && front.has(st) && depth[s] > FRONT_TOL) c += 500 + depth[s]; });
     return c;
   }
   let best = null, bestC = Infinity;
@@ -675,9 +693,15 @@ function analyse(){
       if (p.same){ conflicts.add(x); conflicts.add(y); }
     }
   }
+  const depth = frontDepth(seats);
   for (const r of C.rules){
     const m = r.names.filter(n => Pset.has(n) && C.seatOf[n]);
-    if (r.type === "apart"){
+    if (r.type === "front"){
+      for (const n of m) if (depth[sIdx.get(C.seatOf[n])] > FRONT_TOL){
+        conflicts.add(n); bad++;
+        msgs.push({c:"w", t:`👓 ${n} soll vorne sitzen, sitzt aber nicht in der vordersten Reihe.`});
+      }
+    } else if (r.type === "apart"){
       for (let i = 0; i < m.length; i++) for (let j = i+1; j < m.length; j++) if (nb.has(m[i]+"|"+m[j])){
         conflicts.add(m[i]); conflicts.add(m[j]); bad++;
         msgs.push({c:"w", t:`🚫 ${m[i]} und ${m[j]} sollen nicht nebeneinander sitzen, tun es aber.`});
@@ -714,8 +738,9 @@ let sview = false; try{ sview = localStorage.getItem(SVKEY) === "1"; }catch(e){}
 document.body.classList.toggle("sview", sview);
 function ruleIcons(n){
   let w = false, a = false;
-  for (const r of C.rules) if (r.names.includes(n)){ if (r.type === "with") w = true; else a = true; }
-  return (w ? "🤝" : "") + (a ? "🚫" : "");
+  let f = false;
+  for (const r of C.rules) if (r.names.includes(n)){ if (r.type === "with") w = true; else if (r.type === "front") f = true; else a = true; }
+  return (f ? "👓" : "") + (w ? "🤝" : "") + (a ? "🚫" : "");
 }
 const gSym = g => g === "m" ? "♂" : g === "w" ? "♀" : "";
 function cardHtml(n, conflict){
@@ -775,9 +800,9 @@ function renderRules(){
   $("chips").innerHTML = C.students.length ? C.students.map(s => `<button type="button" class="chip${selected.has(s.name) ? " sel" : ""}${s.present ? "" : " absent"}" data-n="${esc(s.name)}">${esc(s.name)}</button>`).join("")
     : '<span class="small muted">Erst eine Schülerliste eingeben.</span>';
   const k = selected.size;
-  $("ruleWith").disabled = k !== 2; $("ruleApart").disabled = k < 2; $("ruleClearSel").disabled = k < 1;
+  $("ruleWith").disabled = k !== 2; $("ruleApart").disabled = k < 2; $("ruleClearSel").disabled = k < 1; $("ruleFront").disabled = k < 1;
   $("ruleWith").title = k > 2 ? "Für „Nebeneinander“ genau zwei Namen markieren" : "Die zwei markierten Schüler/innen sitzen nebeneinander";
-  $("rules").innerHTML = C.rules.map((r,i) => `<div class="rule ${r.type}"><span>${r.type === "with" ? "🤝 <b>nebeneinander:</b> " : "🚫 <b>nicht nebeneinander:</b> "}${r.names.map(esc).join(", ")}</span><button type="button" data-del="${i}" title="Regel löschen" aria-label="Regel löschen">✕</button></div>`).join("")
+  $("rules").innerHTML = C.rules.map((r,i) => `<div class="rule ${r.type}"><span>${r.type === "with" ? "🤝 <b>nebeneinander:</b> " : r.type === "front" ? "👓 <b>muss vorne sitzen:</b> " : "🚫 <b>nicht nebeneinander:</b> "}${r.names.map(esc).join(", ")}</span><button type="button" data-del="${i}" title="Regel löschen" aria-label="Regel löschen">✕</button></div>`).join("")
     || '<div class="small muted">Noch keine Regeln. Ohne Regeln wird ganz zufällig gelost.</div>';
 }
 function wallGripsHtml(){
@@ -1124,12 +1149,13 @@ $("chips").addEventListener("click", e => {
 });
 function addRule(type){
   const names = C.students.map(s => s.name).filter(n => selected.has(n));
-  if (names.length < 2 || (type === "with" && names.length !== 2)) return;
+  if (names.length < (type === "front" ? 1 : 2) || (type === "with" && names.length !== 2)) return;
   C.rules.push({type, names}); selected.clear(); persist(); render();
-  setStatus(`Regel gespeichert: ${names.join(", ")} ${type === "with" ? "nebeneinander" : "nicht nebeneinander"}. Zum Anwenden „Sitzordnung losen“ klicken.`);
+  setStatus(`Regel gespeichert: ${names.join(", ")} ${type === "with" ? "nebeneinander" : type === "front" ? "muss vorne sitzen" : "nicht nebeneinander"}. Zum Anwenden „Sitzordnung losen“ klicken.`);
 }
 $("ruleWith").onclick = () => addRule("with");
 $("ruleApart").onclick = () => addRule("apart");
+$("ruleFront").onclick = () => addRule("front");
 $("ruleClearSel").onclick = () => { selected.clear(); renderRules(); };
 $("rules").addEventListener("click", e => {
   const b = e.target.closest("[data-del]"); if (!b) return;
@@ -1379,7 +1405,7 @@ function restore(){
     if (!d) return false;
     C = freshClass();
     if (Array.isArray(d.students)) C.students = d.students.map(s => ({name:String(s.name), present: s.present !== false, g: s.g === "m" || s.g === "w" ? s.g : ""}));
-    if (Array.isArray(d.rules)) C.rules = d.rules.filter(r => r && Array.isArray(r.names)).map(r => ({type: r.type === "with" ? "with" : "apart", names: r.names.map(String)}));
+    if (Array.isArray(d.rules)) C.rules = d.rules.filter(r => r && Array.isArray(r.names)).map(r => ({type: r.type === "with" || r.type === "front" ? r.type : "apart", names: r.names.map(String)}));
     if (d.seatOf && typeof d.seatOf === "object") for (const n in d.seatOf) C.seatOf[n] = String(d.seatOf[n]);
     if (Array.isArray(d.pinned)) C.pinned = d.pinned.map(String);
     C.gmode = ["sep","mix"].includes(d.gmode) ? d.gmode : "none";
